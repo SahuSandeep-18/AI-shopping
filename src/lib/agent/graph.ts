@@ -214,6 +214,113 @@ async function loadCollectionProducts(domain: string, handle: string): Promise<S
 // Search helpers
 // ---------------------------------------------------------------------------
 
+// ---- default grid: answers from a saved copy at once, refreshes quietly in the background ----
+async function readDiskAged<T>(name: string): Promise<{ data: T; age: number } | null> {
+  try {
+    const f = diskPath(name);
+    const stat = await fs.stat(f);
+    return { data: JSON.parse(await fs.readFile(f, "utf8")) as T, age: Date.now() - stat.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+const warming = new Set<string>();
+let warmFailedUntil = 0;
+let quickCache: { at: number; items: Slim[]; rts: boolean } | null = null;
+
+function warmCollection(domain: string, handle: string, delayMs = 0) {
+  if (warming.has(handle) || Date.now() < warmFailedUntil) return;
+  warming.add(handle);
+  setTimeout(() => {
+    loadCollectionProducts(domain, handle)
+      .catch((e) => {
+        warmFailedUntil = Date.now() + 60_000; // do not hammer the store after a failure
+        console.error("[grid warm]", e);
+      })
+      .finally(() => warming.delete(handle));
+  }, delayMs);
+}
+
+// one quick request for the first 48 products (about 0.5 MB), no retries
+async function quickProducts(url: string): Promise<Slim[]> {
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) throw new Error(`quick fetch failed (${res.status})`);
+  const { products } = (await res.json()) as { products: any[] };
+  return products.map(toSlim);
+}
+
+function toGridItems(list: Slim[], domain: string, rts: boolean) {
+  return list
+    .map((p) => {
+      const priced = p.variants.filter((v) => !isNaN(v.price));
+      if (!priced.length) return null;
+      const best = priced.reduce((a, b) => (b.price < a.price ? b : a));
+      const compareAt = best.compareAt && best.compareAt > best.price ? best.compareAt : undefined;
+      return {
+        id: p.id,
+        title: p.title,
+        price: best.price,
+        compareAt,
+        discount: compareAt ? Math.round((1 - best.price / compareAt) * 100) : 0,
+        image: p.image,
+        image2: p.image2,
+        variantId: best.id,
+        url: `https://${domain}/products/${p.handle}`,
+        rts,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+}
+
+export async function defaultGrid() {
+  const domain = process.env.SHOPIFY_STORE_DOMAIN;
+  if (!domain) return { products: [], rts: false };
+  const handle = process.env.COLLECTION_HANDLE || "ready-to-ship";
+
+  // 1. full list already in memory: answer at once
+  const mem = collProducts.get(handle);
+  if (mem?.data.length) {
+    if (Date.now() - mem.at > TEN_MIN) warmCollection(domain, handle); // reads the disk copy, no store call
+    return { products: toGridItems(mem.data, domain, true), rts: true };
+  }
+
+  // 2. saved copy on disk (any age): answer at once, refresh in the background if it is old
+  const disk = await readDiskAged<Slim[]>(`coll-${domain}-${handle}`);
+  if (disk?.data.length) {
+    collProducts.set(handle, { at: Date.now() - disk.age, data: disk.data });
+    if (disk.age > SIX_HOURS) warmCollection(domain, handle);
+    return { products: toGridItems(disk.data, domain, true), rts: true };
+  }
+
+  // 3. first 48 were fetched a moment ago: reuse them
+  if (quickCache && Date.now() - quickCache.at < 2 * 60 * 1000) {
+    return { products: toGridItems(quickCache.items, domain, quickCache.rts), rts: quickCache.rts };
+  }
+
+  // 4. nothing saved yet: first 48 products only (fast), the rest loads in the background
+  try {
+    const first = await quickProducts(`https://${domain}/collections/${handle}/products.json?limit=48`);
+    if (first.length) {
+      quickCache = { at: Date.now(), items: first, rts: true };
+      warmCollection(domain, handle, 3000);
+      return { products: toGridItems(first, domain, true), rts: true };
+    }
+  } catch (e) {
+    console.error("[grid quick]", e);
+  }
+
+  // collection missing or blocked: first 48 products of the whole store
+  try {
+    const first = await quickProducts(`https://${domain}/products.json?limit=48`);
+    quickCache = { at: Date.now(), items: first, rts: false };
+    return { products: toGridItems(first, domain, false), rts: false };
+  } catch (e) {
+    console.error("[grid fallback]", e);
+    return { products: [], rts: false };
+  }
+}
+
 // "ring" matches only the whole word "ring"/"rings", never "earrings"
 function hasWord(text: string, term: string): boolean {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
