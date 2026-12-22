@@ -6,6 +6,7 @@ import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import { promises as fs } from "fs";
 import path from "path";
+import { execFile } from "child_process";
 import type { StoreConfig } from "@/config/store";
 
 // ---------------------------------------------------------------------------
@@ -20,7 +21,16 @@ type Slim = {
   image: string;
   image2: string;
   createdAt: number;
-  variants: { id: string; title: string; price: number; compareAt: number | null }[];
+  options: string[]; // option names, e.g. ["Metal", "Size"]
+  variants: {
+    id: string;
+    title: string;
+    price: number;
+    compareAt: number | null;
+    o: string[]; // this variant's option values
+    available: boolean;
+    image: string;
+  }[];
 };
 
 type Collection = { title: string; handle: string; count: number };
@@ -44,21 +54,44 @@ function toSlim(p: any): Slim {
     image: p.images?.[0]?.src ?? "",
     image2: p.images?.[1]?.src ?? "",
     createdAt: Date.parse(p.published_at ?? p.created_at ?? "") || 0,
+    options: (p.options ?? []).map((o: any) => (typeof o === "string" ? o : String(o.name))),
     variants: (p.variants ?? []).map((v: any) => ({
       id: String(v.id),
       title: String(v.title ?? "").toLowerCase(),
       price: Number(v.price),
       compareAt: v.compare_at_price ? Number(v.compare_at_price) : null,
+      o: [v.option1, v.option2, v.option3].filter((x: any) => x != null).map(String),
+      available: v.available !== false,
+      image: v.featured_image?.src ?? "",
     })),
   };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// Shopify blocks Node's own network connection with 429, but accepts curl.
+// So the request is made with curl and wrapped as a normal Response.
+function curlFetch(url: string): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.platform === "win32" ? "curl.exe" : "curl",
+      ["-s", "-L", "--compressed", "-m", "25", "-H", "Accept: application/json", "-w", "%{http_code}", url],
+      { maxBuffer: 100 * 1024 * 1024, encoding: "utf8" },
+      (err, stdout) => {
+        if (err && !stdout) return reject(err);
+        const status = Number(stdout.slice(-3)) || 502;
+        resolve(new Response(stdout.slice(0, -3), { status }));
+      },
+    );
+  });
+}
+
 // fetch with a few retries when the store says "429 too many requests"
-async function shopFetch(url: string) {
+export async function shopFetch(url: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    const res = await curlFetch(url).catch(() =>
+      fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000) }),
+    );
     if (res.status === 429 && attempt < 2) {
       const wait = Math.min(Number(res.headers.get("retry-after")) || 2 * (attempt + 1), 6);
       await sleep(wait * 1000);
@@ -178,41 +211,78 @@ async function loadCollections(domain: string): Promise<Collection[]> {
   }
 }
 
+const collInflight = new Map<string, Promise<Slim[]>>();
+
 async function loadCollectionProducts(domain: string, handle: string): Promise<Slim[]> {
   if (!/^[a-z0-9-]+$/i.test(handle)) throw new Error("Invalid collection");
   const hit = collProducts.get(handle);
   if (hit && Date.now() - hit.at < TEN_MIN) return hit.data;
 
-  const name = `coll-${domain}-${handle}`;
-  const fresh = await readDisk<Slim[]>(name, SIX_HOURS);
-  if (fresh) {
-    collProducts.set(handle, { at: Date.now(), data: fresh });
-    return fresh;
-  }
+  // many requests at once share ONE store fetch
+  const running = collInflight.get(handle);
+  if (running) return running;
 
-  try {
-    const all: Slim[] = [];
-    for (let page = 1; page <= 10; page++) {
-      const res = await shopFetch(`https://${domain}/collections/${handle}/products.json?limit=250&page=${page}`);
-      if (!res.ok) throw new Error(`Collection not found (${res.status})`);
-      const { products } = (await res.json()) as { products: any[] };
-      for (const p of products) all.push(toSlim(p));
-      if (products.length < 250) break;
-      await sleep(1200);
+  const name = `coll-${domain}-${handle}`;
+  const job = (async () => {
+    const fresh = await readDisk<Slim[]>(name, SIX_HOURS);
+    if (fresh) {
+      collProducts.set(handle, { at: Date.now(), data: fresh });
+      return fresh;
     }
-    collProducts.set(handle, { at: Date.now(), data: all });
-    await writeDisk(name, all);
-    return all;
-  } catch (e) {
-    const stale = hit?.data ?? (await readDisk<Slim[]>(name, Infinity));
-    if (stale) return stale;
-    throw e;
-  }
+
+    try {
+      const all: Slim[] = [];
+      let complete = true;
+      for (let page = 1; page <= 10; page++) {
+        const res = await shopFetch(`https://${domain}/collections/${handle}/products.json?limit=250&page=${page}`);
+        if (!res.ok) {
+          if (page === 1) throw new Error(`Collection not found (${res.status})`);
+          complete = false; // a later page was blocked: keep what we already have
+          break;
+        }
+        const { products } = (await res.json()) as { products: any[] };
+        for (const p of products) {
+          if (p.published_at !== null && (p.status === undefined || p.status === "active")) all.push(toSlim(p));
+        }
+        if (products.length < 250) break;
+        await sleep(1200);
+      }
+
+      if (complete) {
+        collProducts.set(handle, { at: Date.now(), data: all });
+        await writeDisk(name, all);
+      } else {
+        // partial list: show it, retry the full load in about 2 minutes, never save it to disk
+        collProducts.set(handle, { at: Date.now() - (TEN_MIN - 2 * 60 * 1000), data: all });
+      }
+      return all;
+    } catch (e) {
+      const stale = hit?.data ?? (await readDisk<Slim[]>(name, Infinity));
+      if (stale) return stale;
+      throw e;
+    }
+  })().finally(() => collInflight.delete(handle));
+
+  collInflight.set(handle, job);
+  return job;
 }
 
 // ---------------------------------------------------------------------------
 // Search helpers
 // ---------------------------------------------------------------------------
+
+// find one product (with options) from the lists we already keep: no per-product store request
+export async function productByHandle(handle: string): Promise<Slim | null> {
+  const domain = process.env.SHOPIFY_STORE_DOMAIN;
+  if (!domain) return null;
+  try {
+    const rts = await loadCollectionProducts(domain, process.env.COLLECTION_HANDLE || "ready-to-ship");
+    const hit = rts.find((p) => p.handle === handle);
+    if (hit) return hit;
+  } catch {}
+  const all = await loadAllProducts(domain);
+  return all.find((p) => p.handle === handle) ?? null;
+}
 
 // ---- default grid: answers from a saved copy at once, refreshes quietly in the background ----
 async function readDiskAged<T>(name: string): Promise<{ data: T; age: number } | null> {
@@ -244,10 +314,18 @@ function warmCollection(domain: string, handle: string, delayMs = 0) {
 
 // one quick request for the first 48 products (about 0.5 MB), no retries
 async function quickProducts(url: string): Promise<Slim[]> {
-  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
-  if (!res.ok) throw new Error(`quick fetch failed (${res.status})`);
+  // Collection URL: load the WHOLE collection in one go. This path already has
+  // retries on 429, a memory cache and a disk cache.
+  const m = url.match(/^https:\/\/([^/]+)\/collections\/([a-z0-9-]+)\/products\.json/i);
+  if (m) return loadCollectionProducts(m[1], m[2]);
+
+  // Any other URL: normal fetch with retries
+  const res = await shopFetch(url);
+  if (!res.ok) throw new Error(`quick fetch failed (${res.status}) ${url}`);
   const { products } = (await res.json()) as { products: any[] };
-  return products.map(toSlim);
+  return products
+    .filter((p) => p.published_at !== null && (p.status === undefined || p.status === "active"))
+    .map(toSlim);
 }
 
 function toGridItems(list: Slim[], domain: string, rts: boolean) {
@@ -275,13 +353,13 @@ function toGridItems(list: Slim[], domain: string, rts: boolean) {
 
 export async function defaultGrid() {
   const domain = process.env.SHOPIFY_STORE_DOMAIN;
-  if (!domain) return { products: [], rts: false };
+  if (!domain) return { products: [], rts: true };
   const handle = process.env.COLLECTION_HANDLE || "ready-to-ship";
 
   // 1. full list already in memory: answer at once
   const mem = collProducts.get(handle);
   if (mem?.data.length) {
-    if (Date.now() - mem.at > TEN_MIN) warmCollection(domain, handle); // reads the disk copy, no store call
+    if (Date.now() - mem.at > TEN_MIN) warmCollection(domain, handle);
     return { products: toGridItems(mem.data, domain, true), rts: true };
   }
 
@@ -293,31 +371,13 @@ export async function defaultGrid() {
     return { products: toGridItems(disk.data, domain, true), rts: true };
   }
 
-  // 3. first 48 were fetched a moment ago: reuse them
-  if (quickCache && Date.now() - quickCache.at < 2 * 60 * 1000) {
-    return { products: toGridItems(quickCache.items, domain, quickCache.rts), rts: quickCache.rts };
-  }
-
-  // 4. nothing saved yet: first 48 products only (fast), the rest loads in the background
+  // 3. nothing saved yet: load the WHOLE Ready to Ship collection in one go (no fallback)
   try {
-    const first = await quickProducts(`https://${domain}/collections/${handle}/products.json?limit=48`);
-    if (first.length) {
-      quickCache = { at: Date.now(), items: first, rts: true };
-      warmCollection(domain, handle, 3000);
-      return { products: toGridItems(first, domain, true), rts: true };
-    }
+    const all = await loadCollectionProducts(domain, handle);
+    return { products: toGridItems(all, domain, true), rts: true };
   } catch (e) {
-    console.error("[grid quick]", e);
-  }
-
-  // collection missing or blocked: first 48 products of the whole store
-  try {
-    const first = await quickProducts(`https://${domain}/products.json?limit=48`);
-    quickCache = { at: Date.now(), items: first, rts: false };
-    return { products: toGridItems(first, domain, false), rts: false };
-  } catch (e) {
-    console.error("[grid fallback]", e);
-    return { products: [], rts: false };
+    console.error("[grid collection]", e);
+    return { products: [], rts: true }; // never show other products as Ready to Ship
   }
 }
 

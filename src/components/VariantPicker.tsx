@@ -69,8 +69,8 @@ export default function VariantPicker({
         d = onProxy
           ? await loadFromStore(handle)
           : await fetch(`/api/product?handle=${encodeURIComponent(handle)}`).then(async (r) => {
-              const j = await r.json();
-              if (j.error) throw new Error(j.error);
+              const j = await r.json().catch(() => null);
+              if (!r.ok || !j || j.error) throw new Error("Could not load options. Please try again.");
               return j as Data;
             });
       } catch (e) {

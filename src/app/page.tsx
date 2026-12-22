@@ -171,7 +171,11 @@ export default function Home() {
           <div className="flex items-end justify-between gap-4">
             <div className="min-w-0">
               <h1 className="truncate font-serif text-2xl uppercase tracking-[0.12em] sm:text-3xl">
-                {showingSearch ? `Results for "${searchLabel}"` : "Ready to Ship"}
+                {showingSearch
+  ? `Results for "${searchLabel}"`
+  : defaults.length > 0 && defaults[0].rts === false
+    ? "All Products"
+    : "Ready to Ship"}
               </h1>
               <p className="mt-1 text-sm text-[#534AB7]">
                 {showingSearch ? `${shown.length} products` : shown.length ? `${shown.length} products, ships fast` : "Ships fast"}
