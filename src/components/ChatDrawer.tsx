@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Product } from "@/app/page";
 import { api } from "@/lib/api";
+import { initTidio, openTidio } from "@/lib/tidioWidget";
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -86,6 +87,10 @@ export default function ChatDrawer({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    initTidio().catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const box = scrollRef.current;
     if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
   }, [messages, loading, expanded]);
@@ -137,6 +142,30 @@ export default function ChatDrawer({
       setMessages([...next, { role: "assistant", content: msg, isError: true }]);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function talkToTeam() {
+    setExpanded(true);
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: "assistant",
+        content:
+          "I've opened our team chat window. Please type your message there and our team will reply shortly.",
+      },
+    ]);
+    try {
+      await openTidio({ name: "Website visitor" });
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "Sorry, I couldn't open the team chat right now. Please try again in a moment.",
+          isError: true,
+        },
+      ]);
     }
   }
 
@@ -297,6 +326,16 @@ export default function ChatDrawer({
           ))}
         </div>
       )}
+
+      <div className="px-4 pb-2 text-center md:px-5">
+        <button
+          type="button"
+          onClick={talkToTeam}
+          className="text-xs text-[#534AB7] underline decoration-[#AFA9EC] underline-offset-2 transition hover:text-[#2D2B5A]"
+        >
+          Need a human? Talk to our team
+        </button>
+      </div>
 
       <div className="flex items-center gap-2 border-t border-[#E6E4F7] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-4">
         <input
