@@ -66,6 +66,20 @@ export default function AdminDashboard() {
 
   const [activeTab, setActiveTab] = useState<"overview" | "approvals" | "faqs" | "wishlist" | "events">("overview");
   const [data, setData] = useState<any>(null);
+
+  // sends Shopify's session token with every admin request
+  const authFetch = async (url: string, init: RequestInit = {}) => {
+    const shopify = (window as any).shopify;
+    const token = shopify?.idToken ? await shopify.idToken() : null;
+    return fetch(url, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.headers || {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+  };
   const [loading, setLoading] = useState(true);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
