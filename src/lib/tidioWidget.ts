@@ -1,50 +1,90 @@
-const PUBLIC_KEY = "zgjmgtihclv4xwxogycfvvjzuzidgwmr"; // public key, secret nahi
+const PUBLIC_KEY = "zgjmgtihclv4xwxogycfvvjzuzidgwmr";
 
-let setupPromise: Promise<any> | null = null;
+type TidioApi = {
+  hide: () => void;
+  show: () => void;
+  open: () => void;
+  on: (event: string, cb: (d: any) => void) => void;
+  messageFromVisitor: (text: string) => void;
+  setVisitorData: (data: Record<string, string>) => void;
+  popUpHide?: () => void;
+};
 
-function getApi() {
-  return (window as any).tidioChatApi;
+declare global {
+  interface Window {
+    tidioChatApi?: TidioApi;
+  }
 }
 
-// Script load karo (agar theme ne pehle se load ki hai to dobara nahi) aur widget ko default me hide rakho
-export function initTidio(): Promise<any> {
-  if (typeof window === "undefined") return Promise.resolve(null);
+let setupPromise: Promise<TidioApi> | null = null;
+let operatorListenerAdded = false;
+const listeners = new Set<(text: string) => void>();
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function initTidio(): Promise<TidioApi> {
+  if (typeof window === "undefined") return Promise.reject(new Error("no window"));
   if (setupPromise) return setupPromise;
 
-  setupPromise = new Promise((resolve, reject) => {
+  setupPromise = new Promise<TidioApi>((resolve) => {
     const onReady = () => {
-      const api = getApi();
+      const api = window.tidioChatApi!;
       const hideAll = () => {
         api.hide();
         api.popUpHide?.();
       };
       hideAll();
-      setTimeout(hideAll, 500); // Tidio kabhi kabhi ready ke baad popup dobara dikhata hai
+      setTimeout(hideAll, 500);
       setTimeout(hideAll, 2000);
-      api.on("close", hideAll); // user window band kare to bubble bhi gayab
+
+      if (!operatorListenerAdded) {
+        operatorListenerAdded = true;
+        api.on("messageFromOperator", (d: any) => {
+          if (!d || d.fromBot || d.message === "preChat") return;
+          listeners.forEach((fn) => fn(String(d.message)));
+          hideAll();
+        });
+      }
       resolve(api);
     };
 
-    const existing = getApi();
-    if (existing?.readyEventWasFired) return onReady();
-
-    document.addEventListener("tidioChat-ready", onReady, { once: true });
-
-    if (!existing && !document.querySelector('script[src*="code.tidio.co"]')) {
-      const s = document.createElement("script");
-      s.src = `https://code.tidio.co/${PUBLIC_KEY}.js`;
-      s.async = true;
-      s.onerror = () => reject(new Error("Tidio failed to load"));
-      document.body.appendChild(s);
+    if (window.tidioChatApi) {
+      onReady();
+    } else {
+      document.addEventListener("tidioChat-ready", onReady, { once: true });
+      if (!document.querySelector('script[src*="code.tidio.co"]')) {
+        const s = document.createElement("script");
+        s.src = `//code.tidio.co/${PUBLIC_KEY}.js`;
+        s.async = true;
+        document.body.appendChild(s);
+      }
     }
   });
+
   return setupPromise;
 }
 
-export async function openTidio(visitor?: { email?: string; name?: string }) {
+export async function setTeamVisitor(visitor: Record<string, string>) {
   const api = await initTidio();
-  if (!api) return;
-  if (visitor?.email || visitor?.name) api.setVisitorData(visitor);
-  api.show();
-  api.open();
+  api.setVisitorData(visitor);
+  api.hide();
+}
+
+export async function sendToTeam(text: string, visitor?: Record<string, string>) {
+  const api = await initTidio();
+  if (visitor) {
+    api.setVisitorData(visitor);
+    await wait(300);
+  }
+  api.hide();
+  api.messageFromVisitor(text);
+  setTimeout(() => api.hide(), 300);
+  setTimeout(() => api.hide(), 1500);
+}
+
+export function subscribeTeam(cb: (text: string) => void): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
 }
