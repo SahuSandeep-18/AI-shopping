@@ -86,21 +86,21 @@ async function getAnswerFromDB(userQuery: string, currentCollection?: string) {
     let matchedFaq = null;
     if (currentCollection) {
       const collRes = await pool.query(
-        `SELECT question, answer FROM faqs WHERE collection = $1 AND to_tsvector('english', question) @@ websearch_to_tsquery('english', $2) ORDER BY ts_rank(to_tsvector('english', question), websearch_to_tsquery('english', $2)) DESC LIMIT 1`,
+        `SELECT question, answer FROM faqs WHERE status = 'approved' AND collection = $1 AND to_tsvector('english', question) @@ websearch_to_tsquery('english', $2) ORDER BY ts_rank(to_tsvector('english', question), websearch_to_tsquery('english', $2)) DESC LIMIT 1`,
         [currentCollection, userQuery]
       );
       if (collRes.rows.length > 0) matchedFaq = collRes.rows[0];
     }
     if (!matchedFaq) {
       const ftsRes = await pool.query(
-        `SELECT question, answer FROM faqs WHERE to_tsvector('english', question) @@ websearch_to_tsquery('english', $1) ORDER BY ts_rank(to_tsvector('english', question), websearch_to_tsquery('english', $1)) DESC LIMIT 1`,
+        `SELECT question, answer FROM faqs WHERE status = 'approved' AND to_tsvector('english', question) @@ websearch_to_tsquery('english', $1) ORDER BY ts_rank(to_tsvector('english', question), websearch_to_tsquery('english', $1)) DESC LIMIT 1`,
         [userQuery]
       );
       if (ftsRes.rows.length > 0) matchedFaq = ftsRes.rows[0];
     }
     if (!matchedFaq) {
       const fuzzyRes = await pool.query(
-        `SELECT question, answer, similarity(question, $1) AS sim FROM faqs WHERE similarity(question, $1) > 0.3 ORDER BY sim DESC LIMIT 1`,
+        `SELECT question, answer, similarity(question, $1) AS sim FROM faqs WHERE status = 'approved' AND similarity(question, $1) > 0.5 ORDER BY sim DESC LIMIT 1`,
         [userQuery]
       );
       if (fuzzyRes.rows.length > 0) matchedFaq = fuzzyRes.rows[0];
@@ -211,7 +211,12 @@ export async function POST(req: Request) {
     // 🟢 STEP 3: Pending Approval Save Logic (Fixed)
     if (!matchedInDB) {
       try {
-        if (lastUserMessage.length >= 6 && /[a-zA-Z]/.test(lastUserMessage)) {
+        if (
+          lastUserMessage.length >= 6 &&
+          /[a-zA-Z]/.test(lastUserMessage) &&
+          finalReply.length > 40 &&
+          !/try again|sorry about that|temporarily busy/i.test(finalReply)
+        ) {
            const existing = await pool.query(`SELECT id FROM faqs WHERE LOWER(question) = LOWER($1) AND status = 'pending'`, [lastUserMessage]);
            if (existing.rows.length === 0) {
                await pool.query(

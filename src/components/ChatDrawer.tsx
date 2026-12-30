@@ -35,11 +35,15 @@ function getSessionId() {
 }
 
 
-function splitSuggestions(raw: string): { text: string; suggestions: string[] } {
+function splitSuggestions(raw: string): { text: string; suggestions: string[]; handoff: boolean } {
+  const handoff = /\[\[\s*handoff\s*\]\]/i.test(raw);
   const m = raw.match(/\[\[\s*suggestions\s*:\s*([^\]]*)\]\]/i);
   const suggestions = m ? m[1].split("|").map((s) => s.trim()).filter(Boolean).slice(0, 3) : [];
-  const text = raw.replace(/\[\[\s*suggestions[^\]]*\]\]/gi, "").trim();
-  return { text, suggestions };
+  const text = raw
+    .replace(/\[\[\s*suggestions[^\]]*\]\]/gi, "")
+    .replace(/\[\[\s*handoff\s*\]\]/gi, "")
+    .trim();
+  return { text, suggestions, handoff };
 }
 
 
@@ -202,6 +206,14 @@ export default function ChatDrawer({
   }
 
 
+  // connect to the team and forward the shopper's question so they do not have to type it again
+  function askTeam(question?: string) {
+    talkToTeam();
+    if (question) {
+      sendToTeam(`Customer question from the AI chat: ${question}`, { name: "Website visitor" }).catch(() => {});
+    }
+  }
+
   function backToAI() {
     setHumanMode(false);
   }
@@ -275,10 +287,10 @@ export default function ChatDrawer({
 
 
         {messages.map((m, i) => {
-          const { text, suggestions } =
+          const { text, suggestions, handoff } =
             m.role === "assistant" && !m.isError
               ? splitSuggestions(m.content)
-              : { text: m.content, suggestions: [] as string[] };
+              : { text: m.content, suggestions: [] as string[], handoff: false };
           const isLast = i === messages.length - 1;
 
 
@@ -305,6 +317,15 @@ export default function ChatDrawer({
                   {renderText(text)}
                 </div>
 
+
+                {(handoff || m.isError) && isLast && !humanMode && !loading && (
+                  <button
+                    onClick={() => askTeam(messages[i - 1]?.content)}
+                    className="mt-2 rounded-full bg-[#2D2B5A] px-4 py-1.5 text-xs font-medium text-white transition hover:bg-[#3C3489]"
+                  >
+                    Talk to our team
+                  </button>
+                )}
 
                 {m.products && m.products.length > 0 && (
                   <button

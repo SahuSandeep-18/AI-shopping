@@ -71,7 +71,7 @@ function shape(c: any): Cart | null {
     totalQuantity: c.totalQuantity,
     subtotal: Number(c.cost.subtotalAmount.amount),
     currency: c.cost.subtotalAmount.currencyCode,
-    lines: c.lines.nodes.map((l: any) => ({
+    lines: c.lines.nodes.filter((l: any) => l.quantity > 0).map((l: any) => ({
       id: l.id,
       quantity: l.quantity,
       title: l.merchandise.product.title,

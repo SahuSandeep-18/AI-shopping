@@ -125,63 +125,152 @@ async function writeDisk(name: string, data: unknown) {
   } catch {}
 }
 
+// ---- Storefront API: the official way to read all products (not blocked like /products.json) ----
+async function storefront(query: string, variables: Record<string, unknown>) {
+  const domain = process.env.SHOPIFY_STOREFRONT_DOMAIN;
+  const token = process.env.SHOPIFY_STOREFRONT_TOKEN;
+  const version = process.env.SHOPIFY_API_VERSION || "2025-07";
+  if (!domain || !token) throw new Error("Storefront API is not configured");
+
+  const res = await fetch(`https://${domain}/api/${version}/graphql.json`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      // private Storefront tokens (shpat_...) use a different header than public ones
+      ...(token.startsWith("shpat_")
+        ? { "Shopify-Storefront-Private-Token": token }
+        : { "X-Shopify-Storefront-Access-Token": token }),
+    },
+    body: JSON.stringify({ query, variables }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`Storefront API error (${res.status})`);
+  const json = await res.json();
+  if (json.errors?.length) throw new Error(`Storefront API: ${json.errors[0].message}`);
+  return json.data;
+}
+
+const productFields = (variantCount: number) => `
+  id title handle productType tags createdAt publishedAt
+  options { name }
+  images(first: 2) { nodes { url } }
+  variants(first: ${variantCount}) { nodes {
+    id title availableForSale
+    price { amount }
+    compareAtPrice { amount }
+    selectedOptions { value }
+    image { url }
+  } }`;
+
+const numId = (gid: string) => String(gid).split("/").pop() ?? String(gid);
+
+function fromStorefront(p: any): Slim {
+  return {
+    id: numId(p.id),
+    title: p.title,
+    handle: p.handle,
+    base: `${p.title} ${p.productType ?? ""} ${(p.tags ?? []).toString()}`.toLowerCase(),
+    image: p.images?.nodes?.[0]?.url ?? "",
+    image2: p.images?.nodes?.[1]?.url ?? "",
+    createdAt: Date.parse(p.publishedAt ?? p.createdAt ?? "") || 0,
+    options: (p.options ?? []).map((o: any) => String(o.name)),
+    variants: (p.variants?.nodes ?? []).map((v: any) => ({
+      id: numId(v.id),
+      title: String(v.title ?? "").toLowerCase(),
+      price: Number(v.price?.amount),
+      compareAt: v.compareAtPrice?.amount ? Number(v.compareAtPrice.amount) : null,
+      o: (v.selectedOptions ?? []).map((s: any) => String(s.value)),
+      available: v.availableForSale !== false,
+      image: v.image?.url ?? "",
+    })),
+  };
+}
+
+async function fetchAllFromStorefront(): Promise<Slim[]> {
+  const query = `query($cursor: String) {
+    products(first: 15, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ${productFields(50)} }
+    }
+  }`;
+  const all: Slim[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 400; page++) {
+    const data: any = await storefront(query, { cursor });
+    for (const n of data.products.nodes) all.push(fromStorefront(n));
+    if (!data.products.pageInfo.hasNextPage) break;
+    cursor = data.products.pageInfo.endCursor;
+  }
+  return all;
+}
+
+async function fetchCollectionFromStorefront(handle: string): Promise<Slim[]> {
+  const query = `query($handle: String!, $cursor: String) {
+    collection(handle: $handle) {
+      products(first: 15, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${productFields(50)} }
+      }
+    }
+  }`;
+  const all: Slim[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 100; page++) {
+    const data: any = await storefront(query, { handle, cursor });
+    if (!data.collection) throw new Error("Collection not found");
+    for (const n of data.collection.products.nodes) all.push(fromStorefront(n));
+    if (!data.collection.products.pageInfo.hasNextPage) break;
+    cursor = data.collection.products.pageInfo.endCursor;
+  }
+  return all;
+}
+
 async function loadAllProducts(domain: string): Promise<Slim[]> {
   if (cache && Date.now() - cache.at < TEN_MIN) return cache.data;
-  if (inflight) return inflight;
 
   const name = `products-${domain}`;
 
-  // disk copy up to 6 hours old: no store request at all
+  // saved copy up to 6 hours old: no store request at all
   const fresh = await readDisk<Slim[]>(name, SIX_HOURS);
   if (fresh) {
     cache = { at: Date.now(), data: fresh };
     return fresh;
   }
 
-  // store blocked us a moment ago: use any old copy instead of hitting it again
-  if (Date.now() < failedUntil) {
-    const stale = cache?.data ?? (await readDisk<Slim[]>(name, Infinity));
-    if (stale) return stale;
-    throw new Error("Store is temporarily busy");
-  }
+  // an older copy is fine to answer with while a new one loads
+  const stale = cache?.data ?? (await readDisk<Slim[]>(name, Infinity));
 
-  inflight = (async () => {
-    const all: Slim[] = [];
-    let complete = true;
-    try {
-      for (let page = 1; page <= 10; page++) {
-        const res = await shopFetch(`https://${domain}/products.json?limit=250&page=${page}`);
-        if (!res.ok) {
-          if (page === 1) throw new Error(`Could not load products (${res.status})`);
-          complete = false; // a later page was blocked: keep what we already have
-          break;
-        }
-        const { products } = (await res.json()) as { products: any[] };
-        for (const p of products) all.push(toSlim(p));
-        if (products.length < 250) break;
-        await sleep(1200); // be gentle between pages
-      }
-
-      if (complete) {
+  // start one background load (shared by all requests)
+  if (!inflight && Date.now() >= failedUntil) {
+    inflight = (async () => {
+      try {
+        const all = await fetchAllFromStorefront();
         cache = { at: Date.now(), data: all };
         await writeDisk(name, all);
-      } else {
-        // partial list: use it for 2 minutes only, never save it to disk
-        cache = { at: Date.now() - (TEN_MIN - 2 * 60 * 1000), data: all };
-        failedUntil = Date.now() + 60_000;
+        console.log(`[products list] loaded ${all.length} products`);
+        return all;
+      } catch (e) {
+        failedUntil = Date.now() + 2 * 60_000; // wait 2 minutes before trying again
+        console.error("[products list]", e);
+        throw e;
+      } finally {
+        inflight = null;
       }
-      return all;
-    } catch (e) {
-      failedUntil = Date.now() + 60_000;
-      const stale = cache?.data ?? (await readDisk<Slim[]>(name, Infinity));
-      if (stale) return stale; // an old copy is better than an error
-      throw e;
-    }
-  })().finally(() => {
-    inflight = null;
-  });
+    })();
+    inflight.catch(() => {}); // the error is already logged above
+  }
 
-  return inflight;
+  if (stale) return stale;
+  if (!inflight) throw new Error("Store is temporarily busy");
+
+  // first load: wait a little, then let the shopper retry while it keeps loading
+  return Promise.race([
+    inflight,
+    new Promise<Slim[]>((_, reject) =>
+      setTimeout(() => reject(new Error("Product list is still loading")), 20_000),
+    ),
+  ]);
 }
 
 async function loadCollections(domain: string): Promise<Collection[]> {
@@ -231,22 +320,9 @@ async function loadCollectionProducts(domain: string, handle: string): Promise<S
     }
 
     try {
-      const all: Slim[] = [];
-      let complete = true;
-      for (let page = 1; page <= 10; page++) {
-        const res = await shopFetch(`https://${domain}/collections/${handle}/products.json?limit=250&page=${page}`);
-        if (!res.ok) {
-          if (page === 1) throw new Error(`Collection not found (${res.status})`);
-          complete = false; // a later page was blocked: keep what we already have
-          break;
-        }
-        const { products } = (await res.json()) as { products: any[] };
-        for (const p of products) {
-          if (p.published_at !== null && (p.status === undefined || p.status === "active")) all.push(toSlim(p));
-        }
-        if (products.length < 250) break;
-        await sleep(1200);
-      }
+      // Storefront API: only published products, with fresh price and stock
+      const all: Slim[] = await fetchCollectionFromStorefront(handle);
+      const complete = true;
 
       if (complete) {
         collProducts.set(handle, { at: Date.now(), data: all });
@@ -355,6 +431,7 @@ export async function defaultGrid() {
   const domain = process.env.SHOPIFY_STORE_DOMAIN;
   if (!domain) return { products: [], rts: true };
   const handle = process.env.COLLECTION_HANDLE || "ready-to-ship";
+  loadAllProducts(domain).catch(() => {}); // start the full store list in the background
 
   // 1. full list already in memory: answer at once
   const mem = collProducts.get(handle);
@@ -592,7 +669,13 @@ const listCollections = tool(
 const browseStore = tool(
   async ({ collection, onlySale, newest, minPrice, maxPrice }) => {
     try {
-      const results = await browseProducts({ collection, onlySale, newest, minPrice, maxPrice });
+      const results = await browseProducts({
+        collection: collection ?? undefined,
+        onlySale: onlySale ?? undefined,
+        newest: newest ?? undefined,
+        minPrice: minPrice ?? undefined,
+        maxPrice: maxPrice ?? undefined,
+      });
       const top = results.slice(0, 5).map((p) => ({
         title: p.title,
         price: p.price,
@@ -612,11 +695,11 @@ const browseStore = tool(
       "Browse products without a keyword: a whole collection (by handle), only discounted items (onlySale), or new arrivals (newest). Optional price range in USD.",
     responseFormat: "content_and_artifact",
     schema: z.object({
-      collection: z.string().optional().describe("collection handle from list_collections"),
-      onlySale: z.boolean().optional().describe("true to show only discounted products"),
-      newest: z.boolean().optional().describe("true to sort by newest first"),
-      minPrice: z.number().optional(),
-      maxPrice: z.number().optional(),
+      collection: z.string().nullish().describe("collection handle from list_collections"),
+      onlySale: z.boolean().nullish().describe("true to show only discounted products"),
+      newest: z.boolean().nullish().describe("true to sort by newest first"),
+      minPrice: z.number().nullish(),
+      maxPrice: z.number().nullish(),
     }),
   },
 );
@@ -624,7 +707,11 @@ const browseStore = tool(
 const searchProducts = tool(
   async ({ query, minPrice, maxPrice }) => {
     try {
-      const results = await findProducts({ query, minPrice, maxPrice });
+      const results = await findProducts({
+        query,
+        minPrice: minPrice ?? undefined,
+        maxPrice: maxPrice ?? undefined,
+      });
       // the model only sees the top 5 and the total (saves tokens)
       const top = results.slice(0, 5).map((p) => ({
         title: p.title,
@@ -648,8 +735,8 @@ const searchProducts = tool(
     responseFormat: "content_and_artifact",
     schema: z.object({
       query: z.string().describe("1-3 product keywords, e.g. 'pendant' or 'oec round'"),
-      minPrice: z.number().optional().describe("minimum price in USD"),
-      maxPrice: z.number().optional().describe("maximum price in USD"),
+      minPrice: z.number().nullish().describe("minimum price in USD"),
+      maxPrice: z.number().nullish().describe("maximum price in USD"),
     }),
   },
 );
@@ -681,6 +768,9 @@ You are a friendly shopping assistant for the store "${store.name}".
 - For "sale", "offers", "deals" or "discounts": call browse_store with onlySale=true, and also mention the current offers: ${process.env.STORE_OFFERS ?? "none listed"}.
 - For a category, collection or theme (e.g. "black friday", "engagement rings", "ready to ship"): call list_collections first, pick the best matching handle, then call browse_store with that collection. For a specific item type or keyword, use search_products instead.
 - Results are already ordered as a mix of Ready to Ship and regular items. Keep that order and do not reorder them.
+- If the shopper mentions a cut, shape or style you do not recognise (for example an unusual or misspelled cut name), search only with the product type and the words you do know (e.g. "ring"). In the reply, say honestly that you could not find that exact cut, and show the closest matches. Never treat this as an error.
+- When the shopper says "the first one", "1st ring" or "that one", use the most recent product list from this conversation and keep that product's name in the search.
+- If you cannot answer from the tool results or from what you were told (for example order status, shipping or delivery times, returns, custom or bespoke requests, or anything that is not in the store data), do not guess. Say in one short sentence that our team can help, and add [[handoff]] at the very end of the reply, after the suggestions line if there is one.
 - You can also greet the shopper and ask about budget, occasion and style.`;
 }
 
