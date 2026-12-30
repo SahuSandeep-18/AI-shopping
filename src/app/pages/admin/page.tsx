@@ -21,7 +21,7 @@ function loadAppBridge(): Promise<void> {
       document.head.appendChild(m);
     }
 
-    if (document.querySelector("script[data-app-bridge]")) return resolve();
+    if (document.querySelector("script[data-app-bridge], script[src*='app-bridge.js']")) return resolve();
     const s = document.createElement("script");
     s.src = "https://cdn.shopify.com/shopifycloud/app-bridge.js";
     s.dataset.appBridge = "1";
@@ -91,18 +91,19 @@ export default function AdminDashboard() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await authFetch("/api/admin");
-      if (res.status === 401 || res.status === 403) {
-        setIsAuthorized(false);
-        setAuthError("Access Denied. You must open this app from Shopify Admin.");
-      } else if (!res.ok) {
-        setIsAuthorized(false);
-        setAuthError("Could not load the dashboard. Please try again.");
-      } else {
-        setData(await res.json());
-        setIsAuthorized(true);
-        setAuthError(null);
-      }
+        // sends Shopify's session token with every admin request
+  const authFetch = async (url: string, init: RequestInit = {}) => {
+    const shopify = (window as any).shopify;
+    const token = shopify?.idToken ? await shopify.idToken() : null;
+    return fetch(url, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.headers || {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+  };
     } catch (err) {
       console.error(err);
       setIsAuthorized(false);
