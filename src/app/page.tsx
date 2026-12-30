@@ -132,7 +132,7 @@ export default function Home() {
   }, [hasMore, visibleCount]);
 
   // 🔥 FRONTEND LOGIC: Chat se products aane par inhe left side set karo
-  const handleChatProducts = async (chatProducts: any[], label: string) => {
+  const handleChatProducts = async (chatProducts: any[], label?: string) => {
     if (!chatProducts || chatProducts.length === 0) {
       setSearchResults([]);
       setSearchLabel("");
