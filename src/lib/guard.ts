@@ -74,7 +74,10 @@ export function originAllowed(req: Request) {
   try {
     const host = new URL(origin).hostname;
     const reqHost = new URL(req.url).hostname;
-    const extra = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const extra = (process.env.ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((s) => s.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+      .filter(Boolean);
     return (
       host === reqHost ||
       host === "localhost" ||
