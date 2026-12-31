@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { requireAdmin } from "@/lib/adminAuth";
-
+import { sendEmail } from "@/lib/email";
 type Ctx = { params: Promise<{ id: string }> };
 
 const deny = () => NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -56,14 +56,38 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       return NextResponse.json({ error: "Body must be 1-4000 characters" }, { status: 400 });
     }
 
-    const exists = await pool.query("select 1 from inbox_conversations where id = $1", [id]);
-    if (exists.rowCount === 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
+        const c = await pool.query(
+      `select c.channel, c.subject, ct.email,
+              (select m.external_id from inbox_messages m
+                where m.conversation_id = c.id and m.direction = 'in'
+                order by m.created_at desc limit 1) as last_id
+       from inbox_conversations c
+       left join inbox_contacts ct on ct.id = c.contact_id
+       where c.id = $1`,
+      [id],
+    );
+    if (c.rowCount === 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    const { channel, subject, email, last_id } = c.rows[0];
+    let status = "queued";
+    let externalId: string | null = null;
+
+    if (channel === "email" && email) {
+      const s = subject || "Your message";
+      externalId = await sendEmail(
+        email,
+        /^re:/i.test(s) ? s : `Re: ${s}`,
+        body,
+        last_id?.startsWith("<") ? last_id : undefined,
+      );
+      status = "sent";
+    }
 
     const r = await pool.query(
-      `insert into inbox_messages (conversation_id, direction, body, status)
-       values ($1, 'out', $2, 'queued')
+      `insert into inbox_messages (conversation_id, direction, body, status, external_id)
+       values ($1, 'out', $2, $3, $4)
        returning id, direction, body, attachments, status, created_at`,
-      [id, body],
+      [id, body, status, externalId],
     );
     await pool.query("update inbox_conversations set last_message_at = now() where id = $1", [id]);
 
