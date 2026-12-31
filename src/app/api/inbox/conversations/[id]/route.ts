@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { requireAdmin } from "@/lib/adminAuth";
 import { sendEmail } from "@/lib/email";
+
 type Ctx = { params: Promise<{ id: string }> };
 
 const deny = () => NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -9,7 +10,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // GET: conversation + messages, and reset unread
 export async function GET(req: NextRequest, { params }: Ctx) {
-  if (!(requireAdmin(req))) return deny();
+  if (!(await requireAdmin(req))) return deny();
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Bad id" }, { status: 400 });
 
@@ -43,9 +44,9 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   }
 }
 
-// POST: save a reply (status 'queued'; real channel sending comes in Phase 2)
+// POST: reply bhejo aur save karo
 export async function POST(req: NextRequest, { params }: Ctx) {
-  if (!(requireAdmin(req))) return deny();
+  if (!(await requireAdmin(req))) return deny();
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Bad id" }, { status: 400 });
 
@@ -56,8 +57,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       return NextResponse.json({ error: "Body must be 1-4000 characters" }, { status: 400 });
     }
 
-        const c = await pool.query(
-      `select c.channel, c.subject, ct.email,
+    const c = await pool.query(
+      `select c.channel, c.subject, c.external_thread_id, ct.email,
               (select m.external_id from inbox_messages m
                 where m.conversation_id = c.id and m.direction = 'in'
                 order by m.created_at desc limit 1) as last_id
@@ -68,17 +69,18 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     );
     if (c.rowCount === 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-    const { channel, subject, email, last_id } = c.rows[0];
+    const { channel, subject, email, last_id, external_thread_id: root } = c.rows[0];
     let status = "queued";
     let externalId: string | null = null;
 
     if (channel === "email" && email) {
-      const s = subject || "Your message";
+      const s: string = subject || "Your message";
       externalId = await sendEmail(
         email,
         /^re:/i.test(s) ? s : `Re: ${s}`,
         body,
         last_id?.startsWith("<") ? last_id : undefined,
+        root?.startsWith("<") ? root : undefined,
       );
       status = "sent";
     }
@@ -100,7 +102,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
 // PATCH: open / close
 export async function PATCH(req: NextRequest, { params }: Ctx) {
-  if (!(requireAdmin(req))) return deny();
+  if (!(await requireAdmin(req))) return deny();
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Bad id" }, { status: 400 });
 
