@@ -80,7 +80,7 @@ function timeLabel(iso: string) {
     : d.toLocaleDateString([], { day: "2-digit", month: "short" });
 }
 
-// email reply ke neeche wala purana (quoted) text hatao
+// remove the old quoted text below an email reply
 function cleanBody(text: string | null) {
   const full = (text ?? "").replace(/\r\n/g, "\n");
   const cut = full.search(/^\s*(On\s[\s\S]{0,200}?wrote:|-{2,}\s*Original Message\s*-{2,}|>)/m);
@@ -112,7 +112,7 @@ function Bubble({ out, faded, text, meta }: { out: boolean; faded?: boolean; tex
   );
 }
 
-// ---------- browser storage (reload ke baad wahi chat) ----------
+// ---------- browser storage (keep the same chat after reload) ----------
 function load(key: string) {
   try {
     return window.localStorage.getItem(key);
@@ -125,7 +125,7 @@ function save(key: string, value: string | null) {
     if (value === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, value);
   } catch {
-    // storage band ho toh ignore
+    // ignore if storage is unavailable
   }
 }
 
@@ -204,7 +204,7 @@ export default function InboxPage() {
   const setReply = (id: string, text: string) => setDrafts((d) => ({ ...d, [id]: text }));
   const sending = pending !== null;
 
-  // pehli baar: theme, filters aur selected chat wapas lao
+  // first load: restore theme, filters and selected chat
   useEffect(() => {
     const t = load("inbox.theme");
     setTheme(t === "dark" || t === "light" ? t : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -250,11 +250,11 @@ export default function InboxPage() {
       setDetail(d.conversation);
       setMessages(d.messages ?? []);
     } catch {
-      // agli baar dobara try hoga
+      // the next poll will retry
     }
   }, []);
 
-  // list har 10s
+  // refresh the list every 10s
   useEffect(() => {
     if (!ready) return;
     loadList();
@@ -262,7 +262,7 @@ export default function InboxPage() {
     return () => clearInterval(t);
   }, [ready, loadList]);
 
-  // khuli chat har 10s
+  // refresh the open chat every 10s
   useEffect(() => {
     if (!ready || !selectedId) return;
     loadDetail(selectedId);
@@ -270,7 +270,7 @@ export default function InboxPage() {
     return () => clearInterval(t);
   }, [ready, selectedId, loadDetail]);
 
-  // chat khulte hi seedha neeche, nayi message par smooth
+  // jump to the bottom on open, scroll smoothly for new messages
   useEffect(() => {
     if (!messages.length && !pending) return;
     bottomRef.current?.scrollIntoView({ behavior: scrolledFor.current === selectedId ? "smooth" : "auto" });
@@ -318,15 +318,15 @@ export default function InboxPage() {
     setSendError("");
     try {
       const r = await authFetch(`/api/inbox/conversations/${id}`, { method: "POST", body: JSON.stringify({ body }) });
-      if (!r.ok) throw new Error(`Reply nahi gaya (${r.status}).`);
+      if (!r.ok) throw new Error(`Reply failed (${r.status}).`);
       const d = await r.json();
       if (id === selectedRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === d.message.id) ? prev : [...prev, d.message]));
       }
       loadList();
     } catch (e) {
-      setReply(id, body); // text wapas box mein
-      setSendError(e instanceof Error && e.message.startsWith("Reply") ? e.message : "Network error. Reply nahi gaya.");
+      setReply(id, body); // put the text back in the box
+      setSendError(e instanceof Error && e.message.startsWith("Reply") ? e.message : "Network error. Reply was not sent.");
     } finally {
       setPending(null);
     }
@@ -485,7 +485,7 @@ export default function InboxPage() {
               <div style={{ padding: 12, borderTop: "1px solid var(--line)" }}>
                 {detail?.channel === "email" && (
                   <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
-                    Note: Reply customer ke Spam folder mein ja sakti hai. Zaroorat ho toh unhe check karne ko bolein.
+                    Note: Your reply may land in the customer&apos;s spam folder. If needed, ask them to check it.
                   </div>
                 )}
                 {sendError && <div style={{ fontSize: 12, color: "#ef4444", marginBottom: 6 }}>{sendError}</div>}
