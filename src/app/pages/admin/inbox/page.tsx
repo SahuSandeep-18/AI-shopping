@@ -483,6 +483,11 @@ export default function InboxPage() {
               </div>
 
               <div style={{ padding: 12, borderTop: "1px solid var(--line)" }}>
+                {detail?.channel === "email" && (
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
+                    Note: Reply customer ke Spam folder mein ja sakti hai. Zaroorat ho toh unhe check karne ko bolein.
+                  </div>
+                )}
                 {sendError && <div style={{ fontSize: 12, color: "#ef4444", marginBottom: 6 }}>{sendError}</div>}
                 <div style={{ display: "flex", gap: 8 }}>
                   <textarea
