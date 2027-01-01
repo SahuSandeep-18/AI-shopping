@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { requireAdmin } from "@/lib/adminAuth";
 import { sendEmail } from "@/lib/email";
+import { sendWhatsApp } from "@/lib/whatsapp";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -82,6 +83,9 @@ export async function POST(req: NextRequest, { params }: Ctx) {
         last_id?.startsWith("<") ? last_id : undefined,
         root?.startsWith("<") ? root : undefined,
       );
+      status = "sent";
+    } else if (channel === "whatsapp") {
+      externalId = await sendWhatsApp(c.rows[0].external_thread_id, body);
       status = "sent";
     }
 
