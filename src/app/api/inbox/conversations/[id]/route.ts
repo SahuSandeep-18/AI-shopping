@@ -11,7 +11,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // GET: conversation + messages, and reset unread
 export async function GET(req: NextRequest, { params }: Ctx) {
-  if (!(await requireAdmin(req))) return deny();
+  if (!(requireAdmin(req))) return deny();
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Bad id" }, { status: 400 });
 
@@ -45,9 +45,9 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   }
 }
 
-// POST: reply bhejo aur save karo
+// POST: send a reply and save it (status: sent, failed or queued)
 export async function POST(req: NextRequest, { params }: Ctx) {
-  if (!(await requireAdmin(req))) return deny();
+  if (!(requireAdmin(req))) return deny();
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Bad id" }, { status: 400 });
 
@@ -74,19 +74,24 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     let status = "queued";
     let externalId: string | null = null;
 
-    if (channel === "email" && email) {
-      const s: string = subject || "Your message";
-      externalId = await sendEmail(
-        email,
-        /^re:/i.test(s) ? s : `Re: ${s}`,
-        body,
-        last_id?.startsWith("<") ? last_id : undefined,
-        root?.startsWith("<") ? root : undefined,
-      );
-      status = "sent";
-    } else if (channel === "whatsapp") {
-      externalId = await sendWhatsApp(c.rows[0].external_thread_id, body);
-      status = "sent";
+    try {
+      if (channel === "email" && email) {
+        const s: string = subject || "Your message";
+        externalId = await sendEmail(
+          email,
+          /^re:/i.test(s) ? s : `Re: ${s}`,
+          body,
+          last_id?.startsWith("<") ? last_id : undefined,
+          root?.startsWith("<") ? root : undefined,
+        );
+        status = "sent";
+      } else if (channel === "whatsapp") {
+        externalId = await sendWhatsApp(root, body);
+        status = "sent";
+      }
+    } catch (e) {
+      console.error("inbox send error", e);
+      status = "failed";
     }
 
     const r = await pool.query(
@@ -106,7 +111,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
 // PATCH: open / close
 export async function PATCH(req: NextRequest, { params }: Ctx) {
-  if (!(await requireAdmin(req))) return deny();
+  if (!(requireAdmin(req))) return deny();
   const { id } = await params;
   if (!UUID_RE.test(id)) return NextResponse.json({ error: "Bad id" }, { status: 400 });
 

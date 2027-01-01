@@ -323,6 +323,10 @@ export default function InboxPage() {
       if (id === selectedRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === d.message.id) ? prev : [...prev, d.message]));
       }
+      if (d.message.status === "failed") {
+        setReply(id, body); // keep the text so it can be sent again
+        if (id === selectedRef.current) setSendError("Message was not sent. Please try again.");
+      }
       loadList();
     } catch (e) {
       setReply(id, body); // put the text back in the box
@@ -348,13 +352,6 @@ export default function InboxPage() {
     }
   }
 
-  async function addTestMessage() {
-    const r = await authFetch("/api/inbox/test", { method: "POST" });
-    if (!r.ok) return setError(`Test message failed (${r.status}).`);
-    if (status !== "open") changeStatus("open");
-    else loadList();
-  }
-
   if (denied) {
     return (
       <div className="ibx" data-theme={theme} style={{ alignItems: "center", justifyContent: "center", textAlign: "center", padding: 24 }}>
@@ -378,7 +375,6 @@ export default function InboxPage() {
         <h1 style={{ fontSize: 18, fontWeight: 600, margin: 0, flex: 1 }}>Inbox</h1>
         {error && <span style={{ fontSize: 12, color: "#ef4444" }}>{error}</span>}
         <button className="btn" onClick={toggleTheme}>{theme === "dark" ? "☀️ Light" : "🌙 Dark"}</button>
-        <button className="btn" onClick={addTestMessage}>+ Test message</button>
       </div>
 
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
@@ -471,7 +467,13 @@ export default function InboxPage() {
                       <Bubble
                         out={m.direction === "out"}
                         text={m.direction === "out" ? m.body ?? "" : cleanBody(m.body)}
-                        meta={`${new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${m.direction === "out" ? ` · ${m.status}` : ""}`}
+                        meta={
+                          <>
+                            {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            {m.direction === "out" &&
+                              (m.status === "failed" ? <span style={{ color: "#ef4444", fontWeight: 600 }}>· ⚠ Not sent</span> : ` · ${m.status}`)}
+                          </>
+                        }
                       />
                     </Fragment>
                   );
