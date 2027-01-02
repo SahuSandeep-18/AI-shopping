@@ -1,13 +1,20 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { ingestMessage } from "@/lib/inbox";
+import { saveImage, whatsappImage } from "@/lib/media";
 
 type WaPayload = {
   entry?: {
     changes?: {
       value?: {
         contacts?: { wa_id: string; profile?: { name?: string } }[];
-        messages?: { id: string; from: string; type: string; text?: { body: string } }[];
+        messages?: {
+          id: string;
+          from: string;
+          type: string;
+          text?: { body: string };
+          image?: { id: string; caption?: string };
+        }[];
       };
     }[];
   }[];
@@ -50,8 +57,10 @@ export async function POST(req: NextRequest) {
             externalMessageId: m.id,
             name: contact?.profile?.name,
             phone: m.from,
-            body: m.text?.body?.slice(0, 10000) ?? `(${m.type} message)`,
+            body: m.text?.body?.slice(0, 10000) ?? (m.image ? m.image.caption || "📷 Photo" : `(${m.type} message)`),
           });
+          const imageId = m.image?.id;
+          if (imageId) await saveImage(m.id, () => whatsappImage(imageId));
         }
       }
     }

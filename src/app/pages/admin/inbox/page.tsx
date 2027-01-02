@@ -57,6 +57,7 @@ type Msg = {
   id: string;
   direction: "in" | "out";
   body: string | null;
+  attachments?: { type: string; url: string }[] | null;
   status: string;
   created_at: string;
 };
@@ -102,11 +103,16 @@ function Avatar({ name, color }: { name: string; color: string }) {
   );
 }
 
-function Bubble({ out, faded, text, meta }: { out: boolean; faded?: boolean; text: string; meta: React.ReactNode }) {
+function Bubble({ out, faded, image, text, meta }: { out: boolean; faded?: boolean; image?: string; text: string; meta: React.ReactNode }) {
   return (
     <div className="msg" style={{ flexShrink: 0, alignSelf: out ? "flex-end" : "flex-start", maxWidth: "65%", opacity: faded ? 0.7 : 1 }}>
       <div style={{ background: out ? "var(--accent)" : "var(--bubble)", color: out ? "var(--onaccent)" : "var(--text)", boxShadow: "0 1px 2px rgba(0,0,0,0.12)", padding: "10px 14px", borderRadius: out ? "16px 16px 4px 16px" : "16px 16px 16px 4px", fontSize: 14, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-        {text}
+        {image && (
+          <a href={image} target="_blank" rel="noreferrer">
+            <img src={image} alt="Photo from customer" style={{ display: "block", width: 240, maxWidth: "100%", height: 220, objectFit: "contain", borderRadius: 10 }} />
+          </a>
+        )}
+        {image && text === "📷 Photo" ? null : text}
       </div>
       <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 3, display: "flex", gap: 5, alignItems: "center", justifyContent: out ? "flex-end" : "flex-start" }}>
         {meta}
@@ -474,6 +480,7 @@ export default function InboxPage() {
                       )}
                       <Bubble
                         out={m.direction === "out"}
+                        image={m.attachments?.[0]?.url}
                         text={m.direction === "out" ? m.body ?? "" : cleanBody(m.body)}
                         meta={
                           <>
