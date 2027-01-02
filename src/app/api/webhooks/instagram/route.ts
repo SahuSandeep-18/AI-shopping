@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { ingestMessage } from "@/lib/inbox";
+import { saveImage } from "@/lib/media";
 import { instagramName } from "@/lib/instagram";
 
 type IgEvent = {
   sender?: { id: string };
-  message?: { mid: string; text?: string; is_echo?: boolean };
+  message?: {
+    mid: string;
+    text?: string;
+    is_echo?: boolean;
+    attachments?: { type: string; payload?: { url?: string } }[];
+  };
 };
 
 type IgPayload = {
@@ -38,9 +44,7 @@ function validSignature(raw: string, header: string | null) {
 
 export async function POST(req: NextRequest) {
   const raw = await req.text();
-  console.log("instagram webhook hit");
   if (!validSignature(raw, req.headers.get("x-hub-signature-256"))) {
-    console.log("instagram webhook bad signature");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -55,14 +59,16 @@ export async function POST(req: NextRequest) {
         const from = ev?.sender?.id;
         const m = ev?.message;
         if (!from || !m?.mid || m.is_echo) continue; // skip our own replies and read receipts
+        const imageUrl = m.attachments?.find((a) => a.type === "image")?.payload?.url;
         await ingestMessage({
           channel: "instagram",
           externalThreadId: from,
           externalMessageId: m.mid,
           name: await instagramName(from),
           instagramId: from,
-          body: m.text?.slice(0, 10000) ?? "(attachment)",
+          body: m.text?.slice(0, 10000) ?? (imageUrl ? "\u{1F4F7} Photo" : "(attachment)"),
         });
+        if (imageUrl) await saveImage(m.mid, async () => imageUrl);
       }
     }
     return NextResponse.json({ ok: true });
