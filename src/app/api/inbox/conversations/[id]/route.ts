@@ -3,6 +3,7 @@ import { pool } from "@/lib/db";
 import { requireAdmin } from "@/lib/adminAuth";
 import { sendEmail } from "@/lib/email";
 import { sendWhatsApp } from "@/lib/whatsapp";
+import { sendInstagram } from "@/lib/instagram";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -87,6 +88,9 @@ export async function POST(req: NextRequest, { params }: Ctx) {
         status = "sent";
       } else if (channel === "whatsapp") {
         externalId = await sendWhatsApp(root, body);
+        status = "sent";
+      } else if (channel === "instagram") {
+        externalId = await sendInstagram(root, body);
         status = "sent";
       }
     } catch (e) {
