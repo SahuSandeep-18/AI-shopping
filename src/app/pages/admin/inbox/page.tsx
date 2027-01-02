@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import ImageSend from "./ImageSend";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"] });
@@ -95,6 +96,20 @@ function dayLabel(iso: string) {
   return new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
 
+// show a camera icon instead of the emoji in "📷 Photo"
+function withIcon(text: string | null) {
+  if (text !== "📷 Photo") return text;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, verticalAlign: "middle" }}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z" />
+        <circle cx="12" cy="13" r="3" />
+      </svg>
+      Photo
+    </span>
+  );
+}
+
 function Avatar({ name, color }: { name: string; color: string }) {
   return (
     <div style={{ width: 40, height: 40, borderRadius: "50%", background: color, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 600, fontSize: 15, flexShrink: 0 }}>
@@ -112,7 +127,7 @@ function Bubble({ out, faded, image, text, meta }: { out: boolean; faded?: boole
             <img src={image} alt="Photo from customer" style={{ display: "block", width: 240, maxWidth: "100%", height: 220, objectFit: "contain", borderRadius: 10 }} />
           </a>
         )}
-        {image && text === "📷 Photo" ? null : text}
+        {image && text === "📷 Photo" ? null : withIcon(text)}
       </div>
       <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 3, display: "flex", gap: 5, alignItems: "center", justifyContent: out ? "flex-end" : "flex-start" }}>
         {meta}
@@ -416,7 +431,7 @@ export default function InboxPage() {
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3 }}>
                     <span style={{ fontSize: 12, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...muted }}>
-                      {c.last_direction === "out" ? `You: ${c.last_body ?? ""}` : cleanBody(c.last_body)}
+                      {c.last_direction === "out" ? <>You: {withIcon(c.last_body)}</> : withIcon(cleanBody(c.last_body))}
                     </span>
                     {c.unread_count > 0 && c.id !== selectedId && (
                       <span style={{ background: "#ef4444", color: "#fff", borderRadius: 999, fontSize: 11, padding: "1px 7px" }}>{c.unread_count}</span>
@@ -506,6 +521,16 @@ export default function InboxPage() {
                 )}
                 {sendError && <div style={{ fontSize: 12, color: "#ef4444", marginBottom: 6 }}>{sendError}</div>}
                 <div style={{ display: "flex", gap: 8 }}>
+                  {(detail?.channel === "whatsapp" || detail?.channel === "instagram") && (
+                    <ImageSend
+                      key={selectedId}
+                      conversationId={selectedId}
+                      onSent={(msg) => {
+                        if (detail.id === selectedRef.current) setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+                        loadList();
+                      }}
+                    />
+                  )}
                   <textarea
                     value={reply}
                     onChange={(e) => setReply(selectedId, e.target.value)}
