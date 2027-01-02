@@ -38,7 +38,9 @@ function validSignature(raw: string, header: string | null) {
 
 export async function POST(req: NextRequest) {
   const raw = await req.text();
+  console.log("instagram webhook hit");
   if (!validSignature(raw, req.headers.get("x-hub-signature-256"))) {
+    console.log("instagram webhook bad signature");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
