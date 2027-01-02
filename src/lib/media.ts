@@ -2,7 +2,7 @@ import { createHash } from "crypto";
 import { pool } from "@/lib/db";
 
 // Upload an image (file data or a public URL) to Cloudinary and return its https link
-async function uploadImage(file: Blob | string): Promise<string> {
+export async function uploadImage(file: Blob | string): Promise<string> {
   const cloud = process.env.CLOUDINARY_CLOUD_NAME;
   const key = process.env.CLOUDINARY_API_KEY;
   const secret = process.env.CLOUDINARY_API_SECRET;
