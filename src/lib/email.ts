@@ -1,6 +1,7 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { ingestMessage } from "@/lib/inbox";
+import { saveImage } from "@/lib/media";
 import nodemailer from "nodemailer";
 
 export async function pollEmail(max = 20) {
@@ -48,7 +49,9 @@ export async function pollEmail(max = 20) {
           const messageId = p.messageId ?? `email-${uid}-${Date.now()}`;
           const threadId = refs[0] ?? p.inReplyTo ?? messageId;
           const html = typeof p.html === "string" ? p.html.replace(/<[^>]+>/g, " ") : "";
-          const body = (p.text || html).trim().slice(0, 10000) || "(no text)";
+          // first real photo (very small images are usually signature logos)
+          const image = p.attachments.find((a) => /^image\/(jpeg|png|gif|webp)$/.test(a.contentType) && a.size > 15000);
+          const body = (p.text || html).trim().slice(0, 10000) || (image ? "📷 Photo" : "(no text)");
 
           const res = await ingestMessage({
             channel: "email",
@@ -60,6 +63,9 @@ export async function pollEmail(max = 20) {
             body,
           });
 
+          if (image) {
+            await saveImage(messageId, async () => new Blob([new Uint8Array(image.content)], { type: image.contentType }));
+          }
           await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
           if (res.duplicate) out.duplicates++;
           else out.ingested++;
