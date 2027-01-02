@@ -2,6 +2,9 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Inter } from "next/font/google";
+
+const inter = Inter({ subsets: ["latin"] });
 
 // ---------- auth helpers (copy of the dashboard's approach) ----------
 type ShopifyGlobal = { shopify?: { idToken?: () => Promise<string> } };
@@ -101,7 +104,7 @@ function Avatar({ name, color }: { name: string; color: string }) {
 
 function Bubble({ out, faded, text, meta }: { out: boolean; faded?: boolean; text: string; meta: React.ReactNode }) {
   return (
-    <div style={{ alignSelf: out ? "flex-end" : "flex-start", maxWidth: "65%", opacity: faded ? 0.7 : 1 }}>
+    <div className="msg" style={{ flexShrink: 0, alignSelf: out ? "flex-end" : "flex-start", maxWidth: "65%", opacity: faded ? 0.7 : 1 }}>
       <div style={{ background: out ? "var(--accent)" : "var(--bubble)", color: out ? "var(--onaccent)" : "var(--text)", boxShadow: "0 1px 2px rgba(0,0,0,0.12)", padding: "10px 14px", borderRadius: out ? "16px 16px 4px 16px" : "16px 16px 16px 4px", fontSize: 14, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
         {text}
       </div>
@@ -130,31 +133,28 @@ function save(key: string, value: string | null) {
 }
 
 const CSS = `
-.ibx{--bg:#ffffff;--soft:#f6f7fb;--text:#1f2340;--muted:#6f7390;--line:#e6e8f0;--active:#eef0ff;--accent:#4f46e5;--onaccent:#ffffff;--bubble:#ffffff;
-  position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column;background:var(--bg);color:var(--text);
-  font-family:Arial,Helvetica,sans-serif;-webkit-font-smoothing:antialiased}
-.ibx[data-theme="dark"]{--bg:#16161f;--soft:#101017;--text:#ececf5;--muted:#9b9db3;--line:#2a2b3a;--active:#25263a;--accent:#7c74ff;--bubble:#20212d;color-scheme:dark}
-.ibx *{box-sizing:border-box}
+.ibx{--bg:#ffffff;--soft:#f4f4f8;--text:#2d2b5a;--muted:#7c7a99;--line:#e7e6f0;--active:#eeedfb;--accent:#4f46e5;--onaccent:#ffffff;--bubble:#ffffff;
+  position:fixed;inset:0;box-sizing:border-box;overflow:hidden;
+  display:flex;flex-direction:column;background:var(--bg);color:var(--text);
+  font-family:${inter.style.fontFamily},Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.ibx[data-theme="dark"]{--bg:#15141f;--soft:#0f0e17;--text:#eceaff;--muted:#9a98b8;--line:#2b2a3d;--active:#24223a;--accent:#7c74ff;--bubble:#1f1e2d;color-scheme:dark}
 .ibx button,.ibx textarea{font-family:inherit;color:inherit}
-.ibx button{cursor:pointer;transition:background .15s,border-color .15s}
-.ibx button:disabled{cursor:default;opacity:.5}
-.ibx button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.ibx .btn{padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:13px;display:inline-flex;align-items:center;gap:8px}
-.ibx .btn:not(:disabled):hover{border-color:var(--accent)}
-.ibx .pill{padding:6px 13px;border-radius:999px;border:1px solid transparent;background:var(--soft);font-size:12px;text-transform:capitalize}
-.ibx .pill.on{background:var(--accent);color:var(--onaccent);font-weight:700}
-.ibx .row{display:flex;gap:12px;margin:4px 8px;padding:12px;border-radius:12px;cursor:pointer}
+.ibx button{cursor:pointer}
+.ibx button:disabled{cursor:default;opacity:.55}
+.ibx .btn{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:13px;display:inline-flex;align-items:center;gap:8px}
+.ibx .pill{padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:12px;text-transform:capitalize}
+.ibx .pill.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.ibx .row{display:flex;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);border-left:3px solid transparent;cursor:pointer}
 .ibx .row:hover{background:var(--soft)}
-.ibx .row.on{background:var(--active)}
-.ibx .composer{padding:12px 16px 72px;border-top:1px solid var(--line);background:var(--bg)}
-.ibx .box{flex:1;min-width:0;resize:none;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--soft);font-size:14px;line-height:1.5;outline:none}
-.ibx .box:focus{border-color:var(--accent);background:var(--bg)}
-.ibx .btn.send{min-width:112px;justify-content:center;background:var(--accent);border-color:var(--accent);border-radius:14px;color:var(--onaccent);font-size:14px;font-weight:700}
+.ibx .row.on{background:var(--active);border-left-color:var(--accent)}
+.ibx .send{min-width:120px;justify-content:center;background:var(--accent);border:none;color:var(--onaccent);font-size:14px}
 .ibx .spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:ibx-spin .7s linear infinite;display:inline-block}
 .ibx .sk{background:var(--line);border-radius:10px;animation:ibx-pulse 1.2s ease-in-out infinite}
+.ibx .msg{animation:ibx-in .3s ease-out}
+@keyframes ibx-in{from{opacity:0;transform:translateY(8px)}}
 @keyframes ibx-spin{to{transform:rotate(360deg)}}
 @keyframes ibx-pulse{50%{opacity:.4}}
-@media (prefers-reduced-motion:reduce){.ibx .spin,.ibx .sk{animation:none}}
+@media (prefers-reduced-motion:reduce){.ibx .spin,.ibx .sk,.ibx .msg{animation:none}}
 `;
 
 function ListSkeleton() {
@@ -385,7 +385,7 @@ export default function InboxPage() {
         <button className="btn" onClick={toggleTheme}>{theme === "dark" ? "☀️ Light" : "🌙 Dark"}</button>
       </div>
 
-      <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+      <div style={{ flex: 1, display: "flex", minHeight: 0, borderBottom: "1px solid var(--line)" }}>
         <div style={{ width: 360, borderRight: "1px solid var(--line)", display: "flex", flexDirection: "column", minHeight: 0 }}>
           <div style={{ padding: 10, display: "flex", flexWrap: "wrap", gap: 6, borderBottom: "1px solid var(--line)" }}>
             {CHANNEL_FILTERS.map((c) => (
@@ -461,7 +461,7 @@ export default function InboxPage() {
                 )}
               </div>
 
-              <div ref={chatRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "20px 28px", display: "flex", flexDirection: "column", gap: 10, background: "var(--soft)" }}>
+              <div ref={chatRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "16px 24px", display: "flex", flexDirection: "column", gap: 10, background: "var(--soft)" }}>
                 {!detail && <ChatSkeleton />}
                 {messages.map((m, i) => {
                   const newDay = i === 0 || dayLabel(messages[i - 1].created_at) !== dayLabel(m.created_at);
@@ -491,7 +491,7 @@ export default function InboxPage() {
                 )}
               </div>
 
-              <div className="composer">
+              <div style={{ padding: 12, borderTop: "1px solid var(--line)" }}>
                 {detail?.channel === "email" && (
                   <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
                     Note: Your reply may land in the customer&apos;s spam folder. If needed, ask them to check it.
@@ -511,7 +511,7 @@ export default function InboxPage() {
                     placeholder="Type a reply… (Enter = send, Shift+Enter = new line)"
                     rows={2}
                     maxLength={4000}
-                    className="box"
+                    style={{ flex: 1, resize: "none", padding: 10, borderRadius: 8, border: "1px solid var(--line)", background: "var(--bg)", fontSize: 14 }}
                   />
                   <button className="btn send" onClick={sendReply} disabled={sending || !reply.trim()}>
                     {sending && <span className="spin" />}
